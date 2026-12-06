@@ -92,7 +92,34 @@
       if (el && scrollable(el) && (!best || extra(el) > extra(best)) && isChat(el)) best = el;
     if (best && best !== scroller) setScroller(best);
   }
-  function setScroller(el) { scroller = el; H = 0; lastTop = el.scrollTop; schedule(); }
+  function setScroller(el) {
+    scroller = el; H = 0; probe = null;
+    rev = getComputedStyle(el).flexDirection === 'column-reverse';
+    flip = [el, el.parentElement].some(e => e && /matrix\(\s*[^,]+,\s*[^,]+,\s*[^,]+,\s*-/.test(getComputedStyle(e).transform));
+    lastTop = visualTop(el.scrollHeight, el.clientHeight); schedule();
+  }
+
+  // Chat UIs often anchor to the bottom: a column-reverse box (scrollTop is 0 at the bottom and goes
+  // negative going up) or a box flipped upside down with CSS (scrollTop grows going up). This turns
+  // either into "pixels from the top of the chat". If a flip isn't visible in the CSS we catch it from
+  // the content moving the same way as scrollTop.
+  let rev = false, flip = false, probe = null;
+  function visualTop(h, c) {
+    const raw = scroller.scrollTop;
+    if (raw < -1) rev = true;
+    let kid = null;
+    for (const k of scroller.children) if (!kid || k.offsetHeight > kid.offsetHeight) kid = k;
+    if (kid) {
+      const y = kid.getBoundingClientRect().top;
+      if (probe && Math.abs(raw - probe[0]) > 5 && Math.abs(y - probe[1]) > 5) {
+        const f = (raw - probe[0]) * (y - probe[1]) > 0;
+        if (f !== flip) { flip = f; segs = segs.map(([a, b]) => [h - b, h - a]); }
+      }
+      probe = [raw, y];
+    }
+    const t = rev ? raw + h - c : raw;
+    return flip ? h - c - t : t;
+  }
 
   addEventListener('scroll', e => {
     const t = e.target === document ? document.scrollingElement : e.target;
@@ -120,8 +147,9 @@
   function update() {
     pending = 0;
     if (!scroller?.isConnected) return hide();
-    const top = scroller.scrollTop, h = scroller.scrollHeight, c = scroller.clientHeight;
+    const h = scroller.scrollHeight, c = scroller.clientHeight;
     if (h <= c + 20) return hide();
+    const top = visualTop(h, c);
     if (H && h !== H) {
       if (resized) shift(v => v * h / H);
       // shortcut: older messages lazy-loaded at the top (Gemini) are detected as "grew while near the top

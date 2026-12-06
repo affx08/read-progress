@@ -6,7 +6,7 @@ A small browser extension for Chrome, Firefox and other Chromium browsers that s
 
 ## How it works
 
-The bar follows your scroll position live, so scrolling back up lowers it again. A small percentage pill stays on the right edge of the chat the whole time. Both stay inside the chat area, away from the sidebar and the message box.
+The bar follows your scroll position live: 0% at the top of the chat, 100% at the bottom, and scrolling back up lowers it again. A small percentage pill stays on the right edge of the chat the whole time. Both stay inside the chat area, away from the sidebar and the message box.
 
 <p align="center"><img src="docs/reading.png" alt="A chat at 55% with the yellow bar on top and the pill on the right" width="820"></p>
 
