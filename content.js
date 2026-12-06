@@ -23,6 +23,14 @@
       box-shadow:0 4px 18px rgba(0,0,0,.25),inset 0 0 0 1px rgba(255,255,255,.08);pointer-events:none;
       opacity:0;transform:translate(8px,-50%) scale(.96);transition:opacity .3s,transform .35s cubic-bezier(.22,1,.36,1)}
     .pill.on{opacity:.95;transform:translate(0,-50%)}
+    .pill .tag,.pill .x{display:none}
+    .pill.trk .tag{display:inline;font-weight:500;opacity:.65}
+    .pill.trk .x{display:inline-grid;place-items:center;pointer-events:auto;cursor:pointer;width:18px;height:18px;margin:-2px -4px -2px 0;
+      border:0;border-radius:50%;background:none;color:inherit;font:inherit;font-size:14px;opacity:.6}
+    .pill.trk .x:hover{opacity:1;background:rgba(255,255,255,.14)}
+    .mark{position:fixed;width:3px;border-radius:2px;background:var(--c);box-shadow:0 0 8px var(--c);pointer-events:none;
+      opacity:0;transition:opacity .3s,background .5s,box-shadow .5s}
+    .mark.on{opacity:.9}
     .ring{width:16px;height:16px;transform:rotate(-90deg)}
     .ring circle{fill:none;stroke-width:3}
     .ring .bg{stroke:rgba(255,255,255,.15)}
@@ -55,10 +63,12 @@
     @media (prefers-reduced-motion:reduce){*{animation-duration:.01s!important;transition:none!important}}
   </style>
   <div class="bar"><div class="fill"></div></div>
-  <div class="pill"><svg class="ring" viewBox="0 0 18 18"><circle class="bg" cx="9" cy="9" r="7"/><circle class="fg" cx="9" cy="9" r="7"/></svg><span>0%</span></div>`;
+  <div class="pill"><svg class="ring" viewBox="0 0 18 18"><circle class="bg" cx="9" cy="9" r="7"/><circle class="fg" cx="9" cy="9" r="7"/></svg><span class="num">0%</span><span class="tag">this message</span><button class="x" title="Stop tracking this message">×</button></div>
+  <div class="mark"></div>`;
   document.documentElement.appendChild(host);
   const $ = s => root.querySelector(s);
-  const bar = $('.bar'), fill = $('.fill'), pill = $('.pill'), ringFg = $('.fg'), label = $('.pill span');
+  const bar = $('.bar'), fill = $('.fill'), pill = $('.pill'), ringFg = $('.fg'), label = $('.num'), mark = $('.mark');
+  $('.x').addEventListener('click', () => untrack());
 
   function render(p) {
     const pct = Math.floor(p * 100);
@@ -71,12 +81,13 @@
   }
   // Keep our UI inside the chat's scroll area: the bar on its top edge, the pill on its right edge,
   // half way down, so neither sits on the site's header, sidebar or message box.
+  const box = () => scroller === document.scrollingElement ? { top: 0, left: 0, width: innerWidth, height: innerHeight, right: innerWidth, bottom: innerHeight } : scroller.getBoundingClientRect();
   function place() {
-    const r = scroller === document.scrollingElement ? { top: 0, left: 0, width: innerWidth, height: innerHeight, right: innerWidth } : scroller.getBoundingClientRect();
+    const r = box();
     Object.assign(bar.style, { top: r.top + 'px', left: r.left + 'px', width: r.width + 'px' });
     Object.assign(pill.style, { top: r.top + r.height / 2 + 'px', right: innerWidth - r.right + 18 + 'px' });
   }
-  const hide = () => { bar.classList.remove('on'); pill.classList.remove('on'); };
+  const hide = () => { bar.classList.remove('on'); pill.classList.remove('on'); mark.classList.remove('on'); };
 
   // ---------- finding the chat's scroll container ----------
   // The chat is the big scrolling box with the most content. Layout wrappers that overflow by a few
@@ -160,8 +171,13 @@
     addSeg(top, top + c);
     const covered = segs.reduce((s, [a, b]) => s + Math.max(0, Math.min(b, h) - Math.max(a, 0)), 0);
     const pos = top + c >= h - 2 ? 1 : Math.max(0, top / (h - c));
-    place(); render(pos);
-    if (pos >= 0.995 && covered / h >= 0.995 && !done && h > c * 1.5) { done = true; celebrate(); }
+    place();
+    if (tracked && !tracked.isConnected) untrack();
+    if (tracked) trackUpdate();
+    else {
+      render(pos);
+      if (pos >= 0.995 && covered / h >= 0.995 && !done && h > c * 1.5) { done = true; celebrate(); }
+    }
     clearTimeout(saveT); saveT = setTimeout(save, 800);
   }
 
@@ -177,19 +193,89 @@
   load();
 
   setInterval(() => {
-    if (keyNow() !== key) { save(); key = keyNow(); segs = []; H = 0; done = false; scroller = null; hide(); load(); }
+    if (keyNow() !== key) { save(); key = keyNow(); segs = []; H = 0; done = false; scroller = null; tracked = null; hide(); load(); }
     if (!isChat(scroller)) findScroller();
     schedule(); // catch streaming replies / layout changes without a scroll
   }, 1000);
 
   // ---------- 100% celebration ----------
-  function celebrate() {
+  // ---------- tracking a single message ----------
+  // Progress through one message: 0% when its top reaches the bottom of the view, 100% once its end
+  // is on screen and every part of it has been. Its own pixel ranges drive the celebration.
+  let tracked = null, tSegs = [];
+  const tDone = new WeakSet();
+  function track(msg) { tracked = msg; tSegs = []; pill.classList.add('trk'); schedule(); }
+  function untrack() { tracked = null; pill.classList.remove('trk'); mark.classList.remove('on'); schedule(); }
+  function trackUpdate() {
+    const r = box(), e = tracked.getBoundingClientRect(), eh = Math.max(1, e.height);
+    const a = Math.max(0, r.top - e.top), b = Math.min(eh, r.bottom - e.top);
+    // a message that's already fully on screen when you start tracking it doesn't earn a celebration
+    if (!tSegs.length && a <= 0 && b >= eh) tDone.add(tracked);
+    if (b > a) {
+      const out = [];
+      let lo = a, hi = b;
+      for (const s of tSegs) { if (s[1] < lo - 2 || s[0] > hi + 2) out.push(s); else { lo = Math.min(lo, s[0]); hi = Math.max(hi, s[1]); } }
+      out.push([lo, hi]); tSegs = out;
+    }
+    const seen = tSegs.reduce((n, [x, y]) => n + Math.min(y, eh) - Math.max(x, 0), 0) / eh;
+    const p = Math.max(0, Math.min(1, (r.bottom - e.top) / eh));
+    render(p);
+    const top = Math.max(e.top, r.top), bottom = Math.min(e.bottom, r.bottom);
+    if (bottom > top) Object.assign(mark.style, { top: top + 'px', height: bottom - top + 'px', left: Math.max(r.left + 4, e.left - 12) + 'px' });
+    mark.classList.toggle('on', bottom > top);
+    if (p >= 0.995 && seen >= 0.995 && !tDone.has(tracked)) { tDone.add(tracked); celebrate('Message complete', 'You read the whole message.'); }
+  }
+
+  // ---------- "Track this message" inside the sites' own message menus ----------
+  // Remember which message a button press came from; if a menu (role="menu") opens right after,
+  // add our item to it, styled like the menu's own items.
+  const MSG = 'article,[data-testid^="conversation-turn"],[data-message-author-role],model-response,user-query,[data-test-render-count],[data-testid="user-message"]';
+  function messageOf(el) {
+    if (!scroller || scroller === el || !scroller.contains(el)) return null;
+    const known = el.closest(MSG);
+    if (known && known !== scroller && scroller.contains(known)) return known;
+    // shortcut: unknown layouts fall back to "nearest ancestor with real text"; update MSG if a site changes.
+    for (let e = el.parentElement; e && e !== scroller; e = e.parentElement)
+      if (e.innerText.trim().length > 120) return e.offsetHeight < scroller.scrollHeight * 0.8 ? e : null;
+    return null;
+  }
+  let menuFor = null, menuAt = 0;
+  addEventListener('pointerdown', e => { const m = messageOf(e.target); if (m) { menuFor = m; menuAt = Date.now(); } }, true);
+  new MutationObserver(recs => {
+    if (!menuFor || Date.now() - menuAt > 2000) return;
+    for (const r of recs) for (const n of r.addedNodes) {
+      if (n.nodeType !== 1) continue;
+      const menu = n.matches('[role="menu"]') ? n : n.querySelector('[role="menu"]');
+      if (menu) setTimeout(() => addItem(menu, menuFor), 30); // let the site finish rendering its items
+    }
+  }).observe(document.body, { childList: true, subtree: true });
+
+  function addItem(menu, msg) {
+    if (!menu.isConnected || menu.querySelector('.rp-item')) return;
+    const native = menu.querySelector('[role="menuitem"]'), on = tracked === msg;
+    const item = native ? native.cloneNode(false) : document.createElement('div');
+    for (const a of ['id', 'data-highlighted', 'data-disabled', 'aria-disabled', 'disabled', 'href']) item.removeAttribute(a);
+    item.classList.add('rp-item'); item.setAttribute('role', 'menuitem'); item.tabIndex = -1;
+    item.style.cssText += ';display:flex;align-items:center;gap:10px;cursor:pointer' + (native ? '' : ';padding:8px 12px');
+    item.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="flex:none">
+      <circle cx="12" cy="12" r="8.5" opacity=".35"/><path d="M12 3.5a8.5 8.5 0 0 1 8.5 8.5"/></svg><span>${on ? 'Stop tracking this message' : 'Track this message'}</span>`;
+    item.addEventListener('mouseenter', () => item.style.background = 'rgba(127,127,127,.16)');
+    item.addEventListener('mouseleave', () => item.style.background = '');
+    item.addEventListener('click', e => {
+      e.preventDefault(); e.stopPropagation();
+      on ? untrack() : track(msg);
+      for (const t of [menu, document]) t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
+    }, true);
+    (native?.parentElement || menu).appendChild(item);
+  }
+
+  function celebrate(title = 'Chat complete', sub = 'You read every last word.') {
     try { chrome.runtime.sendMessage('chime'); } catch {}
     const ov = document.createElement('div');
     ov.className = 'ov';
     ov.innerHTML = `<canvas></canvas><div class="card">
       <div class="badge"><svg viewBox="0 0 132 132"><circle class="c" cx="66" cy="66" r="60"/><path class="k" d="M42 68 l16 16 l32 -34"/></svg></div>
-      <div class="pct">100%</div><h1>Chat complete</h1><p>You read every last word.</p><small>click anywhere to close</small></div>`;
+      <div class="pct">100%</div><h1>${title}</h1><p>${sub}</p><small>click anywhere to close</small></div>`;
     root.appendChild(ov);
     let closed = false;
     const close = () => {

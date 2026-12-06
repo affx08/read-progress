@@ -12,7 +12,17 @@ The bar follows your scroll position live: 0% at the top of the chat, 100% at th
 
 <p align="center"><img src="docs/stages.png" alt="The bar at 10%, 30%, 50%, 75% and 100%" width="760"></p>
 
-The celebration only plays after you've actually scrolled past every part of a chat, so jumping straight to the bottom doesn't count. It plays once per chat.
+## Track one message
+
+Open a message's menu (the ⋯ or more-actions button) and pick Track this message. The bar and pill then follow just that message: 0% when its top comes into view, 100% once you've read to its end. A line beside the message shows which one you're tracking, and the × on the pill goes back to the whole chat.
+
+<p align="center"><img src="docs/menu.png" alt="A message menu with a Track this message item" width="760"></p>
+
+<p align="center"><img src="docs/tracking.png" alt="The pill reading 70% this message, with an orange line beside the tracked message" width="760"></p>
+
+## The finish
+
+The celebration only plays after you've actually scrolled past every part of a chat, so jumping straight to the bottom doesn't count. It plays once per chat, and a tracked message gets its own.
 
 <p align="center"><img src="docs/celebration.png" alt="Full-screen celebration with a check mark, 100% and confetti" width="820"></p>
 
