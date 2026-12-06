@@ -14,7 +14,7 @@ The bar follows your scroll position live: 0% at the top of the chat, 100% at th
 
 ## Track one message
 
-Open a message's menu (the ⋯ or more-actions button) and pick Track this message. The bar and pill then follow just that message: 0% when its top comes into view, 100% once you've read to its end. A line beside the message shows which one you're tracking, and the × on the pill goes back to the whole chat.
+On ChatGPT and Gemini, open a message's menu (the ⋯ or more-actions button) and pick Track this message. Claude has no message menu, so there's a small ring button in each message's action bar instead, next to Copy and Read aloud. The bar and pill then follow just that message: 0% when its top comes into view, 100% once you've read to its end. A line beside the message shows which one you're tracking, and the × on the pill goes back to the whole chat.
 
 <p align="center"><img src="docs/menu.png" alt="A message menu with a Track this message item" width="760"></p>
 

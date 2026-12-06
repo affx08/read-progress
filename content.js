@@ -10,7 +10,17 @@
   const host = document.createElement('div');
   host.style.cssText = 'all:initial;position:fixed;z-index:2147483647;top:0;left:0;width:0;height:0';
   const root = host.attachShadow({ mode: 'open' });
-  root.innerHTML = `<style>
+  // Build DOM with createElement, never innerHTML: Gemini enforces Trusted Types, which blocks HTML strings.
+  const h = (tag, attrs = {}, ...kids) => {
+    const el = /^(svg|circle|path)$/.test(tag) ? document.createElementNS('http://www.w3.org/2000/svg', tag) : document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    el.append(...kids);
+    return el;
+  };
+  const trackIcon = size => h('svg', { width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': 2, 'stroke-linecap': 'round', style: 'flex:none' },
+    h('circle', { cx: 12, cy: 12, r: 8.5, opacity: '.35' }), h('path', { d: 'M12 3.5a8.5 8.5 0 0 1 8.5 8.5' }));
+  const css = document.createElement('style');
+  css.textContent = `
     :host{--c:hsl(0 85% 55%)}
     .bar{position:fixed;top:0;left:0;width:100vw;height:3px;pointer-events:none;opacity:0;transition:opacity .4s}
     .bar.on{opacity:1}
@@ -61,10 +71,14 @@
     @keyframes draw{to{stroke-dashoffset:0}}
     @keyframes pulse{from{transform:scale(1);opacity:1}to{transform:scale(1.7);opacity:0}}
     @media (prefers-reduced-motion:reduce){*{animation-duration:.01s!important;transition:none!important}}
-  </style>
-  <div class="bar"><div class="fill"></div></div>
-  <div class="pill"><svg class="ring" viewBox="0 0 18 18"><circle class="bg" cx="9" cy="9" r="7"/><circle class="fg" cx="9" cy="9" r="7"/></svg><span class="num">0%</span><span class="tag">this message</span><button class="x" title="Stop tracking this message">×</button></div>
-  <div class="mark"></div>`;
+  `;
+  root.append(css,
+    h('div', { class: 'bar' }, h('div', { class: 'fill' })),
+    h('div', { class: 'pill' },
+      h('svg', { class: 'ring', viewBox: '0 0 18 18' }, h('circle', { class: 'bg', cx: 9, cy: 9, r: 7 }), h('circle', { class: 'fg', cx: 9, cy: 9, r: 7 })),
+      h('span', { class: 'num' }, '0%'), h('span', { class: 'tag' }, 'this message'),
+      h('button', { class: 'x', title: 'Stop tracking this message' }, '×')),
+    h('div', { class: 'mark' }));
   document.documentElement.appendChild(host);
   const $ = s => root.querySelector(s);
   const bar = $('.bar'), fill = $('.fill'), pill = $('.pill'), ringFg = $('.fg'), label = $('.num'), mark = $('.mark');
@@ -104,30 +118,21 @@
     if (best && best !== scroller) setScroller(best);
   }
   function setScroller(el) {
-    scroller = el; H = 0; probe = null;
+    scroller = el; H = 0;
     rev = getComputedStyle(el).flexDirection === 'column-reverse';
     flip = [el, el.parentElement].some(e => e && /matrix\(\s*[^,]+,\s*[^,]+,\s*[^,]+,\s*-/.test(getComputedStyle(e).transform));
     lastTop = visualTop(el.scrollHeight, el.clientHeight); schedule();
   }
 
-  // Chat UIs often anchor to the bottom: a column-reverse box (scrollTop is 0 at the bottom and goes
-  // negative going up) or a box flipped upside down with CSS (scrollTop grows going up). This turns
-  // either into "pixels from the top of the chat". If a flip isn't visible in the CSS we catch it from
-  // the content moving the same way as scrollTop.
-  let rev = false, flip = false, probe = null;
+  // ChatGPT, Claude and Gemini all scroll the normal way (checked Dec 2026). Some chat UIs anchor to the
+  // bottom instead: a column-reverse box (scrollTop 0 at the bottom, negative going up) or a box
+  // flipped with CSS (scrollTop grows going up). This turns either into "pixels from the top".
+  // Don't guess a flip from content movement: ChatGPT re-lays out messages while you scroll and that
+  // fooled the guess into running the bar backwards.
+  let rev = false, flip = false;
   function visualTop(h, c) {
     const raw = scroller.scrollTop;
     if (raw < -1) rev = true;
-    let kid = null;
-    for (const k of scroller.children) if (!kid || k.offsetHeight > kid.offsetHeight) kid = k;
-    if (kid) {
-      const y = kid.getBoundingClientRect().top;
-      if (probe && Math.abs(raw - probe[0]) > 5 && Math.abs(y - probe[1]) > 5) {
-        const f = (raw - probe[0]) * (y - probe[1]) > 0;
-        if (f !== flip) { flip = f; segs = segs.map(([a, b]) => [h - b, h - a]); }
-      }
-      probe = [raw, y];
-    }
     const t = rev ? raw + h - c : raw;
     return flip ? h - c - t : t;
   }
@@ -195,6 +200,7 @@
   setInterval(() => {
     if (keyNow() !== key) { save(); key = keyNow(); segs = []; H = 0; done = false; scroller = null; tracked = null; hide(); load(); }
     if (!isChat(scroller)) findScroller();
+    addButtons();
     schedule(); // catch streaming replies / layout changes without a scroll
   }, 1000);
 
@@ -204,8 +210,8 @@
   // is on screen and every part of it has been. Its own pixel ranges drive the celebration.
   let tracked = null, tSegs = [];
   const tDone = new WeakSet();
-  function track(msg) { tracked = msg; tSegs = []; pill.classList.add('trk'); schedule(); }
-  function untrack() { tracked = null; pill.classList.remove('trk'); mark.classList.remove('on'); schedule(); }
+  function track(msg) { tracked = msg; tSegs = []; pill.classList.add('trk'); syncButtons(); schedule(); }
+  function untrack() { tracked = null; pill.classList.remove('trk'); mark.classList.remove('on'); syncButtons(); schedule(); }
   function trackUpdate() {
     const r = box(), e = tracked.getBoundingClientRect(), eh = Math.max(1, e.height);
     const a = Math.max(0, r.top - e.top), b = Math.min(eh, r.bottom - e.top);
@@ -229,14 +235,16 @@
   // ---------- "Track this message" inside the sites' own message menus ----------
   // Remember which message a button press came from; if a menu (role="menu") opens right after,
   // add our item to it, styled like the menu's own items.
-  const MSG = 'article,[data-testid^="conversation-turn"],[data-message-author-role],model-response,user-query,[data-test-render-count],[data-testid="user-message"]';
+  // ChatGPT: [data-turn-key] (Dec 2026; article / conversation-turn on older builds). Gemini: model-response,
+  // user-query. Claude: [data-test-render-count].
+  const MSG = '[data-turn-key],article,[data-testid^="conversation-turn"],model-response,user-query,[data-test-render-count],[data-message-author-role],[data-testid="user-message"]';
   function messageOf(el) {
     if (!scroller || scroller === el || !scroller.contains(el)) return null;
     const known = el.closest(MSG);
     if (known && known !== scroller && scroller.contains(known)) return known;
     // shortcut: unknown layouts fall back to "nearest ancestor with real text"; update MSG if a site changes.
     for (let e = el.parentElement; e && e !== scroller; e = e.parentElement)
-      if (e.innerText.trim().length > 120) return e.offsetHeight < scroller.scrollHeight * 0.8 ? e : null;
+      if (e.innerText.trim().length > 120) return e.querySelector('form,textarea,[contenteditable="true"]') ? null : e;
     return null;
   }
   let menuFor = null, menuAt = 0;
@@ -250,20 +258,64 @@
     }
   }).observe(document.body, { childList: true, subtree: true });
 
+  const STRIP = ['id', 'href', 'disabled', 'aria-label', 'aria-labelledby', 'aria-describedby', 'aria-disabled', 'aria-checked', 'aria-haspopup',
+    'aria-expanded', 'aria-controls', 'aria-pressed', 'data-highlighted', 'data-disabled', 'data-state', 'data-testid', 'data-test-id', 'jslog'];
+
+  // Claude has no per-message "⋯" menu (Dec 2026), so each message's action bar gets a button instead,
+  // copied from Claude's own Copy button.
+  function addButtons() {
+    if (!scroller) return;
+    for (const copy of scroller.querySelectorAll('button[data-testid="action-bar-copy"]')) {
+      const msg = copy.closest(MSG);
+      if (!msg || copy.parentElement.querySelector('.rp-btn')) continue;
+      const b = copy.cloneNode(true);
+      for (const el of [b, ...b.querySelectorAll('*')]) for (const a of STRIP) el.removeAttribute(a);
+      // Claude draws its icons as <span>s, so swap whatever the first child is
+      const old = b.querySelector('svg') || b.firstElementChild, was = copy.querySelector('svg') || copy.firstElementChild;
+      const icon = trackIcon(Math.round(was?.getBoundingClientRect().width) || 16);
+      old ? old.replaceWith(icon) : b.append(icon);
+      b.classList.add('rp-btn'); b.rpMsg = msg;
+      b.addEventListener('click', e => { e.preventDefault(); e.stopPropagation(); tracked === msg ? untrack() : track(msg); }, true);
+      (copy.parentElement.querySelector('[data-testid="action-bar-read-aloud"]') || copy).after(b);
+    }
+    syncButtons();
+  }
+  function syncButtons() {
+    for (const b of document.querySelectorAll('.rp-btn')) {
+      const on = b.rpMsg === tracked, t = on ? 'Stop tracking this message' : 'Track this message';
+      if (b.title !== t) { b.title = t; b.setAttribute('aria-label', t); }
+      b.style.color = on ? 'hsl(130 70% 48%)' : '';
+    }
+  }
+
   function addItem(menu, msg) {
     if (!menu.isConnected || menu.querySelector('.rp-item')) return;
-    const native = menu.querySelector('[role="menuitem"]'), on = tracked === msg;
-    const item = native ? native.cloneNode(false) : document.createElement('div');
-    for (const a of ['id', 'data-highlighted', 'data-disabled', 'aria-disabled', 'disabled', 'href']) item.removeAttribute(a);
+    // copy a whole native item (not a link) so ours gets the site's own layout, spacing and hover,
+    // then swap in our icon and label
+    // (the last plain one: ChatGPT's first item is a greyed-out timestamp, Gemini's first is a link)
+    const all = [...menu.querySelectorAll('[role="menuitem"]')];
+    const native = all.filter(i => i.tagName !== 'A' && !i.hasAttribute('aria-haspopup') && i.getAttribute('aria-disabled') !== 'true' && !i.hasAttribute('data-disabled')).pop() || all.pop();
+    const label = tracked === msg ? 'Stop tracking this message' : 'Track this message';
+    let item;
+    if (native) {
+      item = native.cloneNode(true);
+      for (const el of [item, ...item.querySelectorAll('*')])
+        for (const a of STRIP) el.removeAttribute(a);
+      const old = item.querySelector('svg, mat-icon, img'), was = native.querySelector('svg, mat-icon, img');
+      if (old) old.replaceWith(trackIcon(Math.round(was?.getBoundingClientRect().width) || 18));
+      const walk = document.createTreeWalker(item, NodeFilter.SHOW_TEXT);
+      let first = true;
+      for (let n; (n = walk.nextNode());) if (n.nodeValue.trim()) { n.nodeValue = first ? label : ''; first = false; }
+      if (first) item.append(h('span', {}, label));
+    } else {
+      item = h('div', { style: 'display:flex;align-items:center;gap:10px;padding:8px 12px;cursor:pointer' }, trackIcon(18), h('span', {}, label));
+      item.addEventListener('mouseenter', () => item.style.background = 'rgba(127,127,127,.16)');
+      item.addEventListener('mouseleave', () => item.style.background = '');
+    }
     item.classList.add('rp-item'); item.setAttribute('role', 'menuitem'); item.tabIndex = -1;
-    item.style.cssText += ';display:flex;align-items:center;gap:10px;cursor:pointer' + (native ? '' : ';padding:8px 12px');
-    item.innerHTML = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" style="flex:none">
-      <circle cx="12" cy="12" r="8.5" opacity=".35"/><path d="M12 3.5a8.5 8.5 0 0 1 8.5 8.5"/></svg><span>${on ? 'Stop tracking this message' : 'Track this message'}</span>`;
-    item.addEventListener('mouseenter', () => item.style.background = 'rgba(127,127,127,.16)');
-    item.addEventListener('mouseleave', () => item.style.background = '');
     item.addEventListener('click', e => {
       e.preventDefault(); e.stopPropagation();
-      on ? untrack() : track(msg);
+      tracked === msg ? untrack() : track(msg);
       for (const t of [menu, document]) t.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }));
     }, true);
     (native?.parentElement || menu).appendChild(item);
@@ -271,11 +323,10 @@
 
   function celebrate(title = 'Chat complete', sub = 'You read every last word.') {
     try { chrome.runtime.sendMessage('chime'); } catch {}
-    const ov = document.createElement('div');
-    ov.className = 'ov';
-    ov.innerHTML = `<canvas></canvas><div class="card">
-      <div class="badge"><svg viewBox="0 0 132 132"><circle class="c" cx="66" cy="66" r="60"/><path class="k" d="M42 68 l16 16 l32 -34"/></svg></div>
-      <div class="pct">100%</div><h1>${title}</h1><p>${sub}</p><small>click anywhere to close</small></div>`;
+    const ov = h('div', { class: 'ov' }, h('canvas'), h('div', { class: 'card' },
+      h('div', { class: 'badge' }, h('svg', { viewBox: '0 0 132 132' },
+        h('circle', { class: 'c', cx: 66, cy: 66, r: 60 }), h('path', { class: 'k', d: 'M42 68 l16 16 l32 -34' }))),
+      h('div', { class: 'pct' }, '100%'), h('h1', {}, title), h('p', {}, sub), h('small', {}, 'click anywhere to close')));
     root.appendChild(ov);
     let closed = false;
     const close = () => {
