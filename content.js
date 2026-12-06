@@ -1,6 +1,7 @@
 (() => {
-  // Progress = share of the chat's height that has actually passed through the viewport
-  // (merged pixel ranges), so opening a chat at the bottom doesn't count as having read it.
+  // The bar shows the live scroll position. Separately we track which parts of the chat have been
+  // on screen (merged pixel ranges), so the 100% celebration only fires once you've really scrolled
+  // through everything, not just because the chat opened at the bottom.
   const keyNow = () => 'rp:' + location.host + location.pathname;
   let key = keyNow(), scroller = null, segs = [], H = 0, lastTop = 0, done = false;
   let resized = false, raf = 0, saveT = 0, hideT = 0, shown = -1;
@@ -11,17 +12,17 @@
   const root = host.attachShadow({ mode: 'open' });
   root.innerHTML = `<style>
     :host{--c:hsl(0 85% 55%)}
-    .bar{position:fixed;top:0;left:0;right:0;height:3px;pointer-events:none;opacity:0;transition:opacity .4s}
+    .bar{position:fixed;top:0;left:0;width:100vw;height:3px;pointer-events:none;opacity:0;transition:opacity .4s}
     .bar.on{opacity:1}
     .fill{height:100%;width:100%;transform-origin:left;transform:scaleX(0);background:var(--c);
       box-shadow:0 0 10px var(--c),0 0 2px var(--c);border-radius:0 2px 2px 0;
       transition:transform .35s cubic-bezier(.22,1,.36,1),background .5s,box-shadow .5s}
-    .pill{position:fixed;top:12px;right:14px;display:flex;align-items:center;gap:7px;padding:5px 10px 5px 6px;
+    .pill{position:fixed;top:50%;right:18px;display:flex;align-items:center;gap:7px;padding:5px 10px 5px 6px;
       border-radius:999px;background:rgba(18,18,20,.78);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
       color:#fff;font:600 12px/1 ui-sans-serif,system-ui,sans-serif;font-variant-numeric:tabular-nums;letter-spacing:.2px;
       box-shadow:0 4px 18px rgba(0,0,0,.25),inset 0 0 0 1px rgba(255,255,255,.08);pointer-events:none;
-      opacity:0;transform:translateY(-6px) scale(.96);transition:opacity .3s,transform .35s cubic-bezier(.22,1,.36,1)}
-    .pill.on{opacity:1;transform:none}
+      opacity:0;transform:translate(8px,-50%) scale(.96);transition:opacity .3s,transform .35s cubic-bezier(.22,1,.36,1)}
+    .pill.on{opacity:1;transform:translate(0,-50%)}
     .ring{width:16px;height:16px;transform:rotate(-90deg)}
     .ring circle{fill:none;stroke-width:3}
     .ring .bg{stroke:rgba(255,255,255,.15)}
@@ -71,6 +72,13 @@
       if (shown !== -1) { pill.classList.add('on'); clearTimeout(hideT); hideT = setTimeout(() => pill.classList.remove('on'), 1600); }
       shown = pct;
     }
+  }
+  // Keep our UI inside the chat's scroll area: the bar on its top edge, the pill on its right edge,
+  // half way down, so neither sits on the site's header, sidebar or message box.
+  function place() {
+    const r = scroller === document.scrollingElement ? { top: 0, left: 0, width: innerWidth, height: innerHeight, right: innerWidth } : scroller.getBoundingClientRect();
+    Object.assign(bar.style, { top: r.top + 'px', left: r.left + 'px', width: r.width + 'px' });
+    Object.assign(pill.style, { top: r.top + r.height / 2 + 'px', right: innerWidth - r.right + 18 + 'px' });
   }
   const hide = () => { bar.classList.remove('on'); pill.classList.remove('on'); };
 
@@ -124,9 +132,9 @@
     resized = false; H = h; lastTop = top;
     addSeg(top, top + c);
     const covered = segs.reduce((s, [a, b]) => s + Math.max(0, Math.min(b, h) - Math.max(a, 0)), 0);
-    const p = Math.min(1, covered / h);
-    render(p);
-    if (p >= 0.995 && !done && h > c * 1.5) { done = true; celebrate(); }
+    const pos = Math.min(1, Math.max(0, top / (h - c)));
+    place(); render(pos);
+    if (pos >= 0.995 && covered / h >= 0.995 && !done && h > c * 1.5) { done = true; celebrate(); }
     clearTimeout(saveT); saveT = setTimeout(save, 800);
   }
 
