@@ -1,13 +1,42 @@
 {
   "manifest_version": 3,
   "name": "Read Progress for AI Chats",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Colour-coded reading progress bar for ChatGPT, Claude and Gemini chats, with a celebration at 100%.",
-  "permissions": ["storage", "offscreen"],
-  "background": { "service_worker": "background.js" },
-  "content_scripts": [{
-    "matches": ["https://chatgpt.com/*", "https://chat.openai.com/*", "https://claude.ai/*", "https://gemini.google.com/*"],
-    "js": ["content.js"],
-    "run_at": "document_idle"
-  }]
+  "permissions": [
+    "storage",
+    "offscreen"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "scripts": [
+      "chime.js",
+      "background.js"
+    ]
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://chatgpt.com/*",
+        "https://chat.openai.com/*",
+        "https://claude.ai/*",
+        "https://gemini.google.com/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "read-progress@affx08.github.io",
+      "strict_min_version": "121.0",
+      "data_collection_permissions": {
+        "required": [
+          "none"
+        ]
+      }
+    }
+  }
 }

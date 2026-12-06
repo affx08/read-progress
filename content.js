@@ -4,7 +4,7 @@
   // through everything, not just because the chat opened at the bottom.
   const keyNow = () => 'rp:' + location.host + location.pathname;
   let key = keyNow(), scroller = null, segs = [], H = 0, lastTop = 0, done = false;
-  let resized = false, raf = 0, saveT = 0, hideT = 0, shown = -1;
+  let resized = false, pending = 0, saveT = 0;
 
   // ---------- UI (shadow DOM so the sites' CSS can't touch it) ----------
   const host = document.createElement('div');
@@ -22,7 +22,7 @@
       color:#fff;font:600 12px/1 ui-sans-serif,system-ui,sans-serif;font-variant-numeric:tabular-nums;letter-spacing:.2px;
       box-shadow:0 4px 18px rgba(0,0,0,.25),inset 0 0 0 1px rgba(255,255,255,.08);pointer-events:none;
       opacity:0;transform:translate(8px,-50%) scale(.96);transition:opacity .3s,transform .35s cubic-bezier(.22,1,.36,1)}
-    .pill.on{opacity:1;transform:translate(0,-50%)}
+    .pill.on{opacity:.95;transform:translate(0,-50%)}
     .ring{width:16px;height:16px;transform:rotate(-90deg)}
     .ring circle{fill:none;stroke-width:3}
     .ring .bg{stroke:rgba(255,255,255,.15)}
@@ -67,11 +67,7 @@
     fill.style.transform = `scaleX(${p})`;
     ringFg.style.strokeDashoffset = 44 * (1 - p);
     label.textContent = pct + '%';
-    bar.classList.add('on');
-    if (pct !== shown) {
-      if (shown !== -1) { pill.classList.add('on'); clearTimeout(hideT); hideT = setTimeout(() => pill.classList.remove('on'), 1600); }
-      shown = pct;
-    }
+    bar.classList.add('on'); pill.classList.add('on');
   }
   // Keep our UI inside the chat's scroll area: the bar on its top edge, the pill on its right edge,
   // half way down, so neither sits on the site's header, sidebar or message box.
@@ -83,25 +79,26 @@
   const hide = () => { bar.classList.remove('on'); pill.classList.remove('on'); };
 
   // ---------- finding the chat's scroll container ----------
-  const area = el => el.clientWidth * el.clientHeight;
-  const big = el => el.clientHeight > innerHeight * 0.5 && el.clientWidth > innerWidth * 0.3;
-  const scrollable = el => el.scrollHeight > el.clientHeight + 20;
+  // The chat is the big scrolling box with the most content. Layout wrappers that overflow by a few
+  // pixels (common in narrow / split-view layouts) and sidebars must never win, or the bar freezes.
+  const extra = el => el.scrollHeight - el.clientHeight;
+  const scrollable = el => extra(el) > 20;
+  const isChat = el => el?.isConnected && el.clientHeight > innerHeight * 0.4 && el.clientWidth > innerWidth * 0.3
+    && extra(el) > Math.max(150, el.clientHeight * 0.15) && !el.closest('nav,aside,[role="navigation"],mat-sidenav,bard-sidenav')
+    && (el === document.scrollingElement || /(auto|scroll|overlay)/.test(getComputedStyle(el).overflowY));
   function findScroller() {
     let best = null;
-    const se = document.scrollingElement;
-    if (se && scrollable(se)) best = se;
-    for (const el of document.body.querySelectorAll('*')) {
-      if (!scrollable(el) || !big(el) || (best && area(el) <= area(best))) continue;
-      if (/(auto|scroll|overlay)/.test(getComputedStyle(el).overflowY)) best = el;
-    }
-    if (best) setScroller(best);
+    for (const el of [document.scrollingElement, ...document.body.querySelectorAll('*')])
+      if (el && scrollable(el) && (!best || extra(el) > extra(best)) && isChat(el)) best = el;
+    if (best && best !== scroller) setScroller(best);
   }
   function setScroller(el) { scroller = el; H = 0; lastTop = el.scrollTop; schedule(); }
 
   addEventListener('scroll', e => {
     const t = e.target === document ? document.scrollingElement : e.target;
-    if (t !== scroller && t instanceof Element && scrollable(t) && big(t) && (!scroller?.isConnected || area(t) > area(scroller))) setScroller(t);
-    else if (t === scroller) schedule();
+    if (t === scroller) return schedule();
+    // the box you actually scroll takes over, unless it's a smaller box the chat scroll spilled into
+    if (t instanceof Element && isChat(t) && (!isChat(scroller) || extra(t) > extra(scroller))) setScroller(t);
   }, { capture: true, passive: true });
   addEventListener('resize', () => { resized = true; schedule(); });
 
@@ -117,9 +114,11 @@
   }
   const shift = f => { segs = segs.map(([a, b]) => [f(a), f(b)]); };
 
-  function schedule() { if (!raf) raf = requestAnimationFrame(update); }
+  // setTimeout, not requestAnimationFrame: browsers can pause animation frames for tabs they think
+  // aren't on screen (split view, side-by-side windows), which used to freeze the bar for good.
+  function schedule() { if (!pending) pending = setTimeout(update, 16); }
   function update() {
-    raf = 0;
+    pending = 0;
     if (!scroller?.isConnected) return hide();
     const top = scroller.scrollTop, h = scroller.scrollHeight, c = scroller.clientHeight;
     if (h <= c + 20) return hide();
@@ -132,7 +131,7 @@
     resized = false; H = h; lastTop = top;
     addSeg(top, top + c);
     const covered = segs.reduce((s, [a, b]) => s + Math.max(0, Math.min(b, h) - Math.max(a, 0)), 0);
-    const pos = Math.min(1, Math.max(0, top / (h - c)));
+    const pos = top + c >= h - 2 ? 1 : Math.max(0, top / (h - c));
     place(); render(pos);
     if (pos >= 0.995 && covered / h >= 0.995 && !done && h > c * 1.5) { done = true; celebrate(); }
     clearTimeout(saveT); saveT = setTimeout(save, 800);
@@ -150,8 +149,8 @@
   load();
 
   setInterval(() => {
-    if (keyNow() !== key) { save(); key = keyNow(); segs = []; H = 0; done = false; shown = -1; scroller = null; hide(); load(); }
-    if (!scroller?.isConnected || !scrollable(scroller)) findScroller();
+    if (keyNow() !== key) { save(); key = keyNow(); segs = []; H = 0; done = false; scroller = null; hide(); load(); }
+    if (!isChat(scroller)) findScroller();
     schedule(); // catch streaming replies / layout changes without a scroll
   }, 1000);
 
